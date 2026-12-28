@@ -11,6 +11,8 @@ void main() {
   const String apiKey = 'apiKey';
   const String pushIntegrationName = 'pushIntegrationName';
   const String activeLogDebug = 'activeLogDebug';
+  const String authEnabled = 'authEnabled';
+  const String jwt = 'header.payload.signature';
   const String email = 'my@email.com';
   const String userId = '11111';
   const String event = 'my_event';
@@ -63,7 +65,21 @@ void main() {
     expect(calledMethod, <Matcher>[
       isMethodCall(
         'initialize',
-        arguments: {apiKey: apiKey, pushIntegrationName: pushIntegrationName, activeLogDebug: false},
+        arguments: {apiKey: apiKey, pushIntegrationName: pushIntegrationName, activeLogDebug: false, authEnabled: false},
+      ),
+    ]);
+  });
+
+  test('initialize with an auth token handler enables JWT auth', () async {
+    await IterableFlutter.initialize(
+      apiKey: apiKey,
+      pushIntegrationName: pushIntegrationName,
+      onAuthTokenRequested: () async => jwt,
+    );
+    expect(calledMethod, <Matcher>[
+      isMethodCall(
+        'initialize',
+        arguments: {apiKey: apiKey, pushIntegrationName: pushIntegrationName, activeLogDebug: false, authEnabled: true},
       ),
     ]);
   });
@@ -73,6 +89,56 @@ void main() {
     expect(calledMethod, <Matcher>[
       isMethodCall('setEmail', arguments: email),
     ]);
+  });
+
+  test('setEmail with a JWT', () async {
+    await IterableFlutter.setEmail(email, jwt: jwt);
+    expect(calledMethod, <Matcher>[
+      isMethodCall('setEmail', arguments: {'email': email, 'jwt': jwt}),
+    ]);
+  });
+
+  group('onAuthTokenRequested from native', () {
+    Future<Object?> requestToken() async {
+      Object? reply;
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        'iterable_flutter',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('onAuthTokenRequested')),
+        (ByteData? data) {
+          reply = const StandardMethodCodec().decodeEnvelope(data!);
+        },
+      );
+      return reply;
+    }
+
+    test('answers with the token from the handler', () async {
+      await IterableFlutter.initialize(
+        apiKey: apiKey,
+        pushIntegrationName: pushIntegrationName,
+        onAuthTokenRequested: () async => jwt,
+      );
+
+      expect(await requestToken(), jwt);
+    });
+
+    test('answers null when the handler throws', () async {
+      await IterableFlutter.initialize(
+        apiKey: apiKey,
+        pushIntegrationName: pushIntegrationName,
+        onAuthTokenRequested: () async => throw Exception('offline'),
+      );
+
+      expect(await requestToken(), isNull);
+    });
+
+    test('answers null when no handler was given', () async {
+      await IterableFlutter.initialize(
+        apiKey: apiKey,
+        pushIntegrationName: pushIntegrationName,
+      );
+
+      expect(await requestToken(), isNull);
+    });
   });
 
   test('setUserId', () async {

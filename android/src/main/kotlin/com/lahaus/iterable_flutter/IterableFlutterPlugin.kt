@@ -3,6 +3,8 @@ package com.lahaus.iterable_flutter
 import android.content.Context
 import android.os.Bundle
 import android.os.Debug
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.NonNull
 import com.google.android.gms.tasks.OnCompleteListener
@@ -15,10 +17,16 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import org.json.JSONObject
 import java.util.*
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 
 /** IterableFlutterPlugin */
 class IterableFlutterPlugin : FlutterPlugin, MethodCallHandler {
+
+  private companion object {
+    const val AUTH_TOKEN_TIMEOUT_SECONDS = 30L
+  }
 
   private val methodChannelName = "iterable_flutter"
 
@@ -45,15 +53,20 @@ class IterableFlutterPlugin : FlutterPlugin, MethodCallHandler {
         val apiKey = call.argument<String>("apiKey") ?: ""
         val pushIntegrationName = call.argument<String>("pushIntegrationName") ?: ""
         val activeLogDebug = call.argument<Boolean>("activeLogDebug") ?: false
+        val authEnabled = call.argument<Boolean>("authEnabled") ?: false
 
         if (apiKey.isNotEmpty() && pushIntegrationName.isNotEmpty()) {
-          initialize(apiKey, pushIntegrationName, activeLogDebug)
+          initialize(apiKey, pushIntegrationName, activeLogDebug, authEnabled)
         }
         result.success(null)
       }
       "setEmail" -> {
-        val userEmail = call.arguments as String
-        IterableApi.getInstance().setEmail(userEmail)
+        val arguments = call.arguments
+        if (arguments is Map<*, *>) {
+          IterableApi.getInstance().setEmail(arguments["email"] as String, arguments["jwt"] as String?)
+        } else {
+          IterableApi.getInstance().setEmail(arguments as String)
+        }
         IterableApi.getInstance().registerForPush()
         result.success(null)
       }
@@ -99,7 +112,7 @@ class IterableFlutterPlugin : FlutterPlugin, MethodCallHandler {
     }
   }
 
-  private fun initialize(apiKey: String, pushIntegrationName: String, activeLogDebug: Boolean) {
+  private fun initialize(apiKey: String, pushIntegrationName: String, activeLogDebug: Boolean, authEnabled: Boolean) {
     val configBuilder = IterableConfig.Builder()
       .setPushIntegrationName(pushIntegrationName)
       .setAutoPushRegistration(false)
@@ -112,7 +125,40 @@ class IterableFlutterPlugin : FlutterPlugin, MethodCallHandler {
       configBuilder.setLogLevel(Log.DEBUG)
     }
 
+    if (authEnabled) {
+      configBuilder.setAuthHandler(object : IterableAuthHandler {
+        override fun onAuthTokenRequested(): String? = requestAuthTokenFromDart()
+        override fun onTokenRegistrationSuccessful(authToken: String) {}
+        override fun onAuthFailure(authFailure: AuthFailure) {}
+      })
+    }
+
     IterableApi.initialize(context, apiKey, configBuilder.build())
+  }
+
+  // The SDK calls onAuthTokenRequested on its own worker thread and needs the token returned, so block that thread
+  // until Dart answers on the main thread. On timeout the SDK gets null and applies its retry policy.
+  private fun requestAuthTokenFromDart(): String? {
+    var token: String? = null
+    val latch = CountDownLatch(1)
+    Handler(Looper.getMainLooper()).post {
+      channel.invokeMethod("onAuthTokenRequested", null, object : Result {
+        override fun success(result: Any?) {
+          token = result as? String
+          latch.countDown()
+        }
+
+        override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+          latch.countDown()
+        }
+
+        override fun notImplemented() {
+          latch.countDown()
+        }
+      })
+    }
+    latch.await(AUTH_TOKEN_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    return token
   }
 
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {

@@ -3,7 +3,7 @@ import UIKit
 import IterableSDK
 import UserNotifications
 
-public class IterableFlutterPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate, IterableCustomActionDelegate, IterableURLDelegate {
+public class IterableFlutterPlugin: NSObject, FlutterPlugin, UNUserNotificationCenterDelegate, IterableCustomActionDelegate, IterableURLDelegate, IterableAuthDelegate {
    
     static var channel: FlutterMethodChannel? = nil
     
@@ -22,13 +22,17 @@ public class IterableFlutterPlugin: NSObject, FlutterPlugin, UNUserNotificationC
             
             let apiKey = args["apiKey"] as! String
             let pushIntegrationName = args["pushIntegrationName"] as! String
+            let authEnabled = args["authEnabled"] as? Bool ?? false
             
-            initialize(apiKey, pushIntegrationName)
+            initialize(apiKey, pushIntegrationName, authEnabled)
             
             result(nil)
         case "setEmail":
-            let email = call.arguments as! String
-            IterableAPI.email = email
+            if let args = call.arguments as? [String: Any] {
+                IterableAPI.setEmail(args["email"] as? String, args["jwt"] as? String)
+            } else {
+                IterableAPI.email = call.arguments as? String
+            }
             
             result(nil)
         case "setUserId":
@@ -73,12 +77,15 @@ public class IterableFlutterPlugin: NSObject, FlutterPlugin, UNUserNotificationC
         }
     }
     
-    private func initialize(_ apiKey: String, _ pushIntegrationName: String){
+    private func initialize(_ apiKey: String, _ pushIntegrationName: String, _ authEnabled: Bool){
         let config = IterableConfig()
         config.pushIntegrationName = pushIntegrationName
         config.autoPushRegistration = true
         config.customActionDelegate = self
         config.urlDelegate = self
+        if authEnabled {
+            config.authDelegate = self
+        }
         
         IterableAPI.initialize(apiKey: apiKey, config: config)
     }
@@ -136,6 +143,20 @@ public class IterableFlutterPlugin: NSObject, FlutterPlugin, UNUserNotificationC
         return true
     }
     
+    public func onAuthTokenRequested(completion: @escaping AuthTokenRetrievalHandler) {
+        DispatchQueue.main.async {
+            guard let channel = IterableFlutterPlugin.channel else {
+                completion(nil)
+                return
+            }
+            channel.invokeMethod("onAuthTokenRequested", arguments: nil) { result in
+                completion(result as? String)
+            }
+        }
+    }
+
+    public func onAuthFailure(_ authFailure: AuthFailure) {}
+
     public func notifyPushNotificationOpened(){
         guard let userInfo = IterableAPI.lastPushPayload,
               let apsInfo = userInfo["aps"] as? [String: AnyObject],

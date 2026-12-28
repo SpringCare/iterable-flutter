@@ -61,6 +61,10 @@ class _MyAppState extends State<MyApp> {
    > The identification can be done either using `IterableFlutter.setEmail` or `IterableFlutter.setUserId` methods.
    > Don't set an email and user ID in the same session, doing so causes the SDK to treat them as different users.
 
+   With a [JWT-enabled API key](https://support.iterable.com/hc/en-us/articles/360050801231-JWT-Enabled-API-Keys), pass `onAuthTokenRequested` to `IterableFlutter.initialize` and a token to `IterableFlutter.setEmail(email, jwt: token)`.
+   The native SDK calls `onAuthTokenRequested` whenever it needs a new token; return null when none is available.
+   Do not pass `onAuthTokenRequested` with a key that is not JWT-enabled.
+
 4. Call `IterableFlutter.registerForPush` to register the device for current user and listen for opened pushes with `IterableFlutter.setNotificationOpenedHandler`
 
 5. Track your events and optional data fields, call `IterableFlutter.track` method.
